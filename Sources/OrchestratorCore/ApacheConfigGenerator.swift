@@ -141,7 +141,7 @@ public enum ApacheConfigError: Error, CustomStringConvertible {
 ///
 /// Generates the complete `/etc/apache2/extra/custom.conf` content by
 /// assembling VirtualHost blocks and path-based routing entries from
-/// the site list. The generator mirrors the logic of `sites-watcher.sh`
+/// the site list. The generator mirrors the logic of the legacy watcher script
 /// but produces config programmatically rather than via shell templates.
 ///
 /// The component is designed for testability — filesystem writes and
@@ -243,7 +243,7 @@ public struct ApacheConfigGenerator: Sendable {
 
     /// Generates the Apache config and writes it atomically to disk.
     ///
-    /// Follows the same safety protocol as `sites-watcher.sh`:
+    /// Follows the same safety protocol as the legacy watcher script:
     /// 1. Render the new configuration
     /// 2. Back up the existing config (if any)
     /// 3. Write the new config atomically

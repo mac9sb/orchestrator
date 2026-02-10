@@ -12,6 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-log", from: "1.6.0"),
+        .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
     ],
     targets: [
         .executableTarget(
@@ -20,18 +21,33 @@ let package = Package(
                 "OrchestratorCore",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "Logging", package: "swift-log"),
+            ],
+            resources: [
+                .process("Resources")
             ]
         ),
         .target(
             name: "OrchestratorCore",
             dependencies: [
                 .product(name: "Logging", package: "swift-log"),
+                .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),
         .testTarget(
             name: "OrchestratorCoreTests",
             dependencies: [
                 "OrchestratorCore",
+            ],
+            sources: [
+                "ApacheConfigGeneratorTests.swift",
+                "BuildManagerTests.swift",
+                "CloudflaredConfigGeneratorTests.swift",
+                "ConfigWatcherTests.swift",
+                "OrchestratorDaemonTests.swift",
+                "ProcessSupervisorTests.swift",
+                "SiteDiscoveryTests.swift",
+                "SiteWatcherTests.swift",
+                "Mocks/MockSafetyValidator.swift",
             ]
         ),
     ]

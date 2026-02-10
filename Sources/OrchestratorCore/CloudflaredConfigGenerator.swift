@@ -9,7 +9,7 @@ public enum CloudflaredConfigError: Error, CustomStringConvertible {
     /// The source config template does not exist.
     case missingSourceConfig(String)
 
-    /// The ingress markers are missing or out of order in the source config.
+    /// The ingress section is missing in the source config.
     case missingIngressMarkers(String)
 
     /// Writing the configuration file failed.
@@ -23,7 +23,7 @@ public enum CloudflaredConfigError: Error, CustomStringConvertible {
         case .missingSourceConfig(let path):
             return "Cloudflared source config not found: \(path)"
         case .missingIngressMarkers(let path):
-            return "Ingress markers missing or out of order in: \(path)"
+            return "Ingress section missing in: \(path)"
         case .writeFailed(let path, let error):
             return "Failed to write cloudflared config to '\(path)': \(error)"
         case .missingPort(let name):
@@ -37,8 +37,7 @@ public enum CloudflaredConfigError: Error, CustomStringConvertible {
 /// Renders cloudflared tunnel configuration from a list of discovered sites.
 ///
 /// Manages the ingress rules in the cloudflared `config.yml` template by
-/// replacing content between marker comments (`# sites-watcher:BEGIN` and
-/// `# sites-watcher:END`) with generated hostname-to-service mappings.
+/// replacing the ingress section with generated hostname-to-service mappings.
 ///
 /// Also renders the template to the active cloudflared config location
 /// at `~/.cloudflared/config.yml`, substituting `{{HOME}}` placeholders.
@@ -52,12 +51,6 @@ public enum CloudflaredConfigError: Error, CustomStringConvertible {
 /// try generator.generate(sites)
 /// ```
 public struct CloudflaredConfigGenerator: Sendable {
-    /// Marker comment that begins the managed ingress block.
-    public static let ingressBeginMarker = "# sites-watcher:BEGIN"
-
-    /// Marker comment that ends the managed ingress block.
-    public static let ingressEndMarker = "# sites-watcher:END"
-
     private let configuration: Configuration
     private let configWriter: ConfigWriter
     private let sourceConfigPath: String
@@ -71,7 +64,8 @@ public struct CloudflaredConfigGenerator: Sendable {
     ///   - configWriter: Writer for atomic file operations.
     ///     Defaults to `DefaultConfigWriter`.
     ///   - sourceConfigPath: Path to the source `config.yml` template
-    ///     in the repo. Defaults to `~/Developer/utilities/cloudflared/config.yml`.
+    ///     in the repo. Defaults to
+    ///     `~/Developer/tooling/orchestrator/Sources/OrchestratorCLI/Resources/cloudflared/config.yml`.
     ///   - destinationConfigPath: Path to the rendered cloudflared config.
     ///     Defaults to `~/.cloudflared/config.yml`.
     ///   - logger: Logger instance.
@@ -86,7 +80,7 @@ public struct CloudflaredConfigGenerator: Sendable {
         self.configuration = configuration
         self.configWriter = configWriter
         self.sourceConfigPath = sourceConfigPath
-            ?? "\(home)/Developer/utilities/cloudflared/config.yml"
+            ?? "\(home)/Developer/tooling/orchestrator/Sources/OrchestratorCLI/Resources/cloudflared/config.yml"
         self.destinationConfigPath = destinationConfigPath
             ?? "\(home)/.cloudflared/config.yml"
         self.logger = logger
@@ -94,11 +88,11 @@ public struct CloudflaredConfigGenerator: Sendable {
 
     // MARK: - Public API
 
-    /// Renders the ingress block for custom domain sites.
+    /// Renders the full ingress block for cloudflared.
     ///
-    /// Custom domains (directory names containing a dot that are not the
-    /// primary domain) get ingress entries pointing to `http://localhost:80`
-    /// since Apache handles all per-site routing.
+    /// The primary domain is always included, and all other hostnames are
+    /// generated dynamically from the discovered sites. All entries route to
+    /// Apache on `http://localhost:80`.
     ///
     /// This is the pure rendering method — it produces the ingress YAML
     /// lines without any filesystem side effects.
@@ -108,32 +102,35 @@ public struct CloudflaredConfigGenerator: Sendable {
     public func renderIngress(_ sites: [Site]) -> String {
         let primaryDomain = configuration.primaryDomain
 
-        // Custom domains: names with dots that aren't the primary domain
-        let customDomains = sites
-            .filter { $0.name.contains(".") && $0.name != primaryDomain }
-            .map(\.hostname)
-            .sorted()
+        var hostnames = Set(sites.map(\.hostname))
+        hostnames.remove(primaryDomain)
 
-        if customDomains.isEmpty {
-            return "  # (none)"
+        var lines: [String] = [
+            "  - hostname: \(primaryDomain)",
+            "    service: http://localhost:80"
+        ]
+
+        for hostname in hostnames.sorted() {
+            lines.append("  - hostname: \(hostname)")
+            lines.append("    service: http://localhost:80")
         }
 
-        return customDomains.map { domain in
-            "  - hostname: \(domain)\n    service: http://localhost:80"
-        }.joined(separator: "\n")
+        lines.append("  - service: http_status:404")
+
+        return lines.joined(separator: "\n")
     }
 
     /// Updates the source config with current ingress entries and renders
     /// the active cloudflared config.
     ///
     /// Performs two operations:
-    /// 1. Updates ingress entries between markers in the source template
+    /// 1. Replaces the ingress section in the source template
     /// 2. Renders the template to `~/.cloudflared/config.yml` with
     ///    `{{HOME}}` substitution
     ///
     /// - Parameter sites: The discovered sites to generate config for.
     /// - Throws: `CloudflaredConfigError` if the source config is missing,
-    ///   markers are not found, or writing fails.
+    ///   the ingress section is not found, or writing fails.
     public func generate(_ sites: [Site]) throws {
         logger.info(
             "Generating cloudflared config",
@@ -188,41 +185,25 @@ public struct CloudflaredConfigGenerator: Sendable {
 
     // MARK: - Ingress Block Replacement
 
-    /// Replaces the content between ingress markers with new entries.
+    /// Replaces the ingress section with new entries.
     ///
-    /// Looks for `# sites-watcher:BEGIN` and `# sites-watcher:END` markers
-    /// in the config and replaces everything between them.
+    /// Looks for the `ingress:` line and replaces all following lines.
     ///
     /// - Parameters:
     ///   - source: The full config file content.
     ///   - ingressBlock: The new ingress block to insert.
     /// - Returns: The updated config content.
     /// - Throws: `CloudflaredConfigError.missingIngressMarkers` if the
-    ///   markers are not found or out of order.
+    ///   ingress section is not found.
     func updateIngress(in source: String, with ingressBlock: String) throws -> String {
         let lines = source.components(separatedBy: "\n")
-
-        var beginIndex: Int?
-        var endIndex: Int?
-
-        for (index, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed == Self.ingressBeginMarker {
-                beginIndex = index
-            } else if trimmed == Self.ingressEndMarker {
-                endIndex = index
-            }
-        }
-
-        guard let begin = beginIndex, let end = endIndex, end > begin else {
+        guard let ingressIndex = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "ingress:" }) else {
             throw CloudflaredConfigError.missingIngressMarkers(sourceConfigPath)
         }
 
-        // Build new content: lines before BEGIN, BEGIN marker, new block, END marker, lines after END
         var result: [String] = []
-        result.append(contentsOf: lines[0...begin])
+        result.append(contentsOf: lines[0...ingressIndex])
         result.append(ingressBlock)
-        result.append(contentsOf: lines[end...])
 
         return result.joined(separator: "\n")
     }

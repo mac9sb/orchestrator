@@ -21,6 +21,8 @@ struct Orchestrator: AsyncParsableCommand {
             Stop.self,
             Restart.self,
             GenerateConfig.self,
+            Daemon.self,
+            InstallDaemon.self,
         ],
         defaultSubcommand: Status.self
     )
@@ -39,6 +41,16 @@ extension Orchestrator {
             var logger = Logger(label: label)
             logger.logLevel = verbose ? .debug : .info
             return logger
+        }
+        
+        /// Creates a database instance and port assigner.
+        func makeDatabaseComponents(
+            config: Configuration,
+            logger: Logger
+        ) throws -> (database: Database, portAssigner: DatabasePortAssigner) {
+            let database = try Database(path: config.stateDatabase, logger: logger)
+            let portAssigner = DatabasePortAssigner(database: database)
+            return (database, portAssigner)
         }
     }
 }
@@ -60,9 +72,11 @@ extension Orchestrator {
         func run() async throws {
             let logger = options.makeLogger()
             let config = try Configuration.load()
+            let (_, portAssigner) = try options.makeDatabaseComponents(config: config, logger: logger)
 
             let discovery = SiteDiscovery(
                 configuration: config,
+                portAssigner: portAssigner,
                 logger: logger
             )
 
@@ -121,9 +135,11 @@ extension Orchestrator {
         func run() async throws {
             let logger = options.makeLogger()
             let config = try Configuration.load()
+            let (_, portAssigner) = try options.makeDatabaseComponents(config: config, logger: logger)
 
             let discovery = SiteDiscovery(
                 configuration: config,
+                portAssigner: portAssigner,
                 logger: logger
             )
 
@@ -180,9 +196,11 @@ extension Orchestrator {
         func run() async throws {
             let logger = options.makeLogger()
             let config = try Configuration.load()
+            let (_, portAssigner) = try options.makeDatabaseComponents(config: config, logger: logger)
 
             let discovery = SiteDiscovery(
                 configuration: config,
+                portAssigner: portAssigner,
                 logger: logger
             )
 
@@ -279,9 +297,11 @@ extension Orchestrator {
         func run() async throws {
             let logger = options.makeLogger()
             let config = try Configuration.load()
+            let (_, portAssigner) = try options.makeDatabaseComponents(config: config, logger: logger)
 
             let discovery = SiteDiscovery(
                 configuration: config,
+                portAssigner: portAssigner,
                 logger: logger
             )
 
@@ -359,9 +379,11 @@ extension Orchestrator {
         func run() async throws {
             let logger = options.makeLogger()
             let config = try Configuration.load()
+            let (_, portAssigner) = try options.makeDatabaseComponents(config: config, logger: logger)
 
             let discovery = SiteDiscovery(
                 configuration: config,
+                portAssigner: portAssigner,
                 logger: logger
             )
 
@@ -425,9 +447,11 @@ extension Orchestrator {
         func run() async throws {
             let logger = options.makeLogger()
             let config = try Configuration.load()
+            let (_, portAssigner) = try options.makeDatabaseComponents(config: config, logger: logger)
 
             let discovery = SiteDiscovery(
                 configuration: config,
+                portAssigner: portAssigner,
                 logger: logger
             )
 
@@ -471,6 +495,285 @@ extension Orchestrator {
                     try cloudflaredGenerator.generate(sites)
                     print("Cloudflared config generated.")
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Daemon
+
+extension Orchestrator {
+    /// Runs the orchestrator as a long-lived daemon.
+    ///
+    /// Performs initial reconciliation (discover → build → generate configs →
+    /// start processes), then watches for filesystem changes and reconciles
+    /// periodically. Shuts down gracefully on SIGINT or SIGTERM.
+    ///
+    /// In daemon mode, logs are written to both daily-rotated files at
+    /// `~/Library/Logs/com.mac9sb/orchestrator-YYYY-MM-DD.log` and to
+    /// stderr (captured by launchd).
+    struct Daemon: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Run the orchestrator daemon for continuous site management."
+        )
+
+        @OptionGroup var options: GlobalOptions
+
+        @Option(
+            name: .long,
+            help: "Interval in seconds between periodic reconciliation checks."
+        )
+        var reconcileInterval: Double = 30
+
+        @Option(help: "Override the path to the sites directory.")
+        var sitesRoot: String?
+
+        @Option(help: "Override the path to the tooling directory.")
+        var toolingRoot: String?
+
+        @Option(help: "Override the path to the state database.")
+        var stateDb: String?
+
+        @Option(help: "Override the path to the log directory.")
+        var logDir: String?
+
+        @Option(help: "Override the primary domain.")
+        var primaryDomain: String?
+
+        @Option(help: "Override the path to the cloudflared config source.")
+        var cloudflaredConfig: String?
+
+        func run() async throws {
+            // Bootstrap multiplexed file + stderr logging for daemon mode
+            FileLogHandler.bootstrap(logLevel: options.verbose ? .debug : .info)
+
+            let logger = options.makeLogger()
+            
+            // Use command-line overrides if provided, otherwise load from default
+            let config: Configuration
+            if let sitesRoot, let toolingRoot, let stateDb, let logDir, let primaryDomain {
+                config = Configuration(
+                    sitesRoot: sitesRoot,
+                    toolingRoot: toolingRoot,
+                    stateDatabase: stateDb,
+                    logDirectory: logDir,
+                    primaryDomain: primaryDomain
+                )
+            } else {
+                config = try Configuration.load()
+            }
+
+            logger.info(
+                "Daemon starting",
+                metadata: [
+                    "version": "0.1.0",
+                    "primaryDomain": "\(config.primaryDomain)",
+                    "sitesRoot": "\(config.sitesRoot)",
+                    "reconcileInterval": "\(reconcileInterval)s",
+                    "logDirectory": "\(config.logDirectory)",
+                ]
+            )
+
+            // Initialize database and port assigner
+            let database = try Database(path: config.stateDatabase, logger: logger)
+            let portAssigner = DatabasePortAssigner(database: database)
+
+            let pipeline = DefaultPipelineExecutor(
+                configuration: config,
+                portAssigner: portAssigner,
+                cloudflaredConfigSourcePath: cloudflaredConfig,
+                logger: logger
+            )
+
+            let daemonConfig = DaemonConfiguration(
+                reconcileInterval: reconcileInterval
+            )
+
+            let validator = SafetyValidator(configuration: config)
+
+            let daemon = OrchestratorDaemon(
+                configuration: config,
+                daemonConfig: daemonConfig,
+                pipeline: pipeline,
+                validator: validator,
+                logger: logger
+            )
+
+            try await daemon.run()
+        }
+    }
+}
+
+// MARK: - Install
+
+extension Orchestrator {
+    /// Installs or updates the launchd daemon for the orchestrator.
+    ///
+    /// Copies the plist from the repository into `/Library/LaunchDaemons/`,
+    /// unloads any existing daemon, and loads the new one. This replaces
+    /// the old `sites-watcher` and `server-manager` agents with a single
+    /// unified `com.mac9sb.orchestrator` daemon.
+    struct InstallDaemon: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "install-daemon",
+            abstract: "Install the orchestrator launchd daemon."
+        )
+
+        @OptionGroup var options: GlobalOptions
+
+        @Flag(
+            name: .long,
+            help: "Unload the agent instead of loading it."
+        )
+        var unload = false
+
+        @Flag(
+            name: .long,
+            help: "Also unload legacy sites-watcher and server-manager agents."
+        )
+        var replaceLegacy = false
+
+        func run() async throws {
+            let logger = options.makeLogger()
+
+            guard getuid() == 0 else {
+                print("Error: install-daemon requires root. Run with sudo.")
+                throw ExitCode.failure
+            }
+
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let effectiveHome = ProcessInfo.processInfo.environment["SUDO_USER"]
+                .flatMap { NSHomeDirectoryForUser($0) }
+                ?? home
+            let agentDir = "/Library/LaunchDaemons"
+            let plistName = "com.mac9sb.orchestrator.plist"
+            let destination = "\(agentDir)/\(plistName)"
+
+            let label = "com.mac9sb.orchestrator"
+
+            if unload {
+                // Unload the agent
+                print("Unloading \(label)...")
+                let unloadResult = try? await DefaultProcessExecutor().run(
+                    executablePath: "/bin/launchctl",
+                    arguments: ["bootout", "system", destination],
+                    workingDirectory: effectiveHome
+                )
+                if let result = unloadResult, result.exitCode == 0 {
+                    print("Unloaded \(label) successfully.")
+                } else {
+                    print("Agent was not loaded (or already unloaded).")
+                }
+                return
+            }
+
+            // Unload legacy agents if requested
+            if replaceLegacy {
+                let legacyAgents = [
+                    "com.mac9sb.sites-watcher",
+                    "com.mac9sb.server-manager",
+                ]
+                for legacyLabel in legacyAgents {
+                    let legacyPath = "\(effectiveHome)/Library/LaunchAgents/\(legacyLabel).plist"
+                    let fm = FileManager.default
+                    guard fm.fileExists(atPath: legacyPath) else { continue }
+
+                    print("Unloading legacy agent: \(legacyLabel)...")
+                    _ = try? await DefaultProcessExecutor().run(
+                        executablePath: "/bin/launchctl",
+                        arguments: ["bootout", "gui/\(getuid())", legacyPath],
+                        workingDirectory: effectiveHome
+                    )
+                    logger.info(
+                        "Unloaded legacy agent",
+                        metadata: ["label": "\(legacyLabel)"]
+                    )
+                }
+            }
+
+            // Resolve the plist source — look relative to the binary's package
+            let binaryPath = CommandLine.arguments[0]
+            let binaryDir = (binaryPath as NSString).deletingLastPathComponent
+            // The plist lives at the package root (two levels up from .build/…/release/)
+            let candidatePaths = [
+                // From .build/release/ or .build/<triple>/release/
+                (binaryDir as NSString)
+                    .deletingLastPathComponent  // release
+                    .appending("/../../\(plistName)"),
+                // From repo root directly
+                "\(effectiveHome)/Developer/tooling/orchestrator/Sources/OrchestratorCLI/Resources/\(plistName)",
+            ]
+
+            var sourcePath: String?
+            if let bundledPath = Bundle.module.path(
+                forResource: "com.mac9sb.orchestrator",
+                ofType: "plist"
+            ) {
+                sourcePath = bundledPath
+            } else {
+                for candidate in candidatePaths {
+                    let resolved = (candidate as NSString).standardizingPath
+                    if FileManager.default.fileExists(atPath: resolved) {
+                        sourcePath = resolved
+                        break
+                    }
+                }
+            }
+
+            guard let source = sourcePath else {
+                print("Error: Cannot find \(plistName) in the repository.")
+                print("Searched:")
+                for p in candidatePaths {
+                    print("  \((p as NSString).standardizingPath)")
+                }
+                throw ExitCode.failure
+            }
+
+            // Unload existing agent if present
+            if FileManager.default.fileExists(atPath: destination) {
+                _ = try? await DefaultProcessExecutor().run(
+                    executablePath: "/bin/launchctl",
+                    arguments: ["bootout", "system", destination],
+                    workingDirectory: home
+                )
+            }
+
+            // Copy the plist
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destination) {
+                try fm.removeItem(atPath: destination)
+            }
+            try fm.copyItem(atPath: source, toPath: destination)
+
+            print("Installed \(plistName) to \(agentDir)/")
+
+            // Load the agent
+            let loadResult = try await DefaultProcessExecutor().run(
+                executablePath: "/bin/launchctl",
+                arguments: ["bootstrap", "system", destination],
+                workingDirectory: effectiveHome
+            )
+
+            if loadResult.exitCode == 0 {
+                print("Loaded \(label) successfully.")
+                print("")
+                print("The orchestrator daemon is now running.")
+                print("View logs: tail -f ~/Library/Logs/com.mac9sb/orchestrator-*.log")
+            } else {
+                let message = loadResult.stderr.isEmpty
+                    ? loadResult.stdout
+                    : loadResult.stderr
+                print("Warning: launchctl bootstrap returned \(loadResult.exitCode)")
+                print("  \(message.trimmingCharacters(in: .whitespacesAndNewlines))")
+                print("")
+                print("The plist was installed. Try: launchctl load \(destination)")
+            }
+
+            if replaceLegacy {
+                print("")
+                print("Legacy agents unloaded. You can now remove their plists:")
+                print("  rm ~/Library/LaunchAgents/com.mac9sb.sites-watcher.plist")
+                print("  rm ~/Library/LaunchAgents/com.mac9sb.server-manager.plist")
             }
         }
     }

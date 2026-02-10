@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Label for the service -->
+	<key>Label</key>
+	<string>com.mac9sb.orchestrator</string>
+
+	<!-- Path to the orchestrator binary -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/orchestrator</string>
+		<string>daemon</string>
+		<string>--sites-root</string>
+		<string>/Users/mac/Developer/sites</string>
+		<string>--tooling-root</string>
+		<string>/Users/mac/Developer/tooling</string>
+		<string>--state-db</string>
+		<string>/Users/mac/Library/Application Support/com.mac9sb/state.db</string>
+		<string>--log-dir</string>
+		<string>/Users/mac/Library/Logs/com.mac9sb</string>
+		<string>--primary-domain</string>
+		<string>maclong.dev</string>
+		<string>--cloudflared-config</string>
+		<string>/Users/mac/Developer/tooling/orchestrator/Sources/OrchestratorCLI/Resources/cloudflared/config.yml</string>
+	</array>
+
+	<!-- Run at boot -->
+	<key>RunAtLoad</key>
+	<true/>
+
+	<!-- Restart on non-zero exit (crash recovery) -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+
+	<!-- Minimum restart interval (seconds) to prevent crash loops -->
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+
+	<!-- Working directory -->
+	<key>WorkingDirectory</key>
+	<string>/Users/mac/Developer</string>
+
+	<!-- Standard output to launchd log (also captured by FileLogHandler) -->
+	<key>StandardOutPath</key>
+	<string>/Users/mac/Library/Logs/com.mac9sb/orchestrator-stdout.log</string>
+
+	<!-- Standard error to launchd log (MultiplexLogHandler writes here too) -->
+	<key>StandardErrorPath</key>
+	<string>/Users/mac/Library/Logs/com.mac9sb/orchestrator-stderr.log</string>
+
+	<!-- Environment variables -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<!-- Include Swift toolchain and Homebrew paths for builds -->
+		<key>PATH</key>
+		<string>/usr/bin:/usr/local/bin:/opt/homebrew/bin:/usr/sbin:/sbin:/bin</string>
+		<!-- Ensure UTF-8 locale for Swift output -->
+		<key>LANG</key>
+		<string>en_US.UTF-8</string>
+		<!-- Set HOME for user context -->
+		<key>HOME</key>
+		<string>/Users/mac</string>
+	</dict>
+
+	<!-- Lower CPU priority (background work) -->
+	<key>Nice</key>
+	<integer>10</integer>
+
+	<!-- Background process classification -->
+	<key>ProcessType</key>
+	<string>Background</string>
+
+	<!-- Allow child processes to outlive the daemon on unload
+	     (prevents killing site server processes during upgrade) -->
+	<key>AbandonProcessGroup</key>
+	<true/>
+
+	<!-- Soft memory limit (256 MB) — daemon itself is lightweight,
+	     but child swift builds can be heavy -->
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>4096</integer>
+	</dict>
+</dict>
+</plist>

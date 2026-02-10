@@ -859,6 +859,37 @@ struct CrashCountTests {
         let afterRestart = await supervisor.managedProcess(for: "api")
         #expect(afterRestart?.crashCount == 0)
     }
+
+    @Test("Sufficient uptime resets crash count")
+    func uptimeResetsCrashCount() async throws {
+        let launcher = MockProcessLauncher()
+        let fs = makeFileSystemWithBinary()
+        let supervisor = ProcessSupervisor(
+            launcher: launcher,
+            fileSystem: fs,
+            maxCrashCount: 5,
+            minUptimeSeconds: 1
+        )
+        let site = makeServerSite()
+
+        // Initial launch
+        await supervisor.startAll([site])
+
+        // First crash (quick) -> count = 1
+        launcher.handles[0].simulateCrash()
+        _ = await supervisor.reconcile()
+        let afterFirstCrash = await supervisor.managedProcess(for: "api")
+        #expect(afterFirstCrash?.crashCount == 1)
+
+        // Wait for longer than minUptimeSeconds
+        try await Task.sleep(for: .seconds(2))
+
+        // Second crash (after long uptime) -> count should be reset to 1
+        launcher.handles[1].simulateCrash()
+        _ = await supervisor.reconcile()
+        let afterSecondCrash = await supervisor.managedProcess(for: "api")
+        #expect(afterSecondCrash?.crashCount == 1)
+    }
 }
 
 // MARK: - Validation Tests

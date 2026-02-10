@@ -238,7 +238,7 @@ struct ManagedProcess: Sendable {
 /// throttling to prevent crash loops.
 ///
 /// The supervisor mirrors the behavior of the shell-based
-/// `server-manager.sh` but provides a structured Swift API suitable
+/// the legacy server-manager script but provides a structured Swift API suitable
 /// for integration into the orchestrator.
 ///
 /// The component is designed for testability — process launching is

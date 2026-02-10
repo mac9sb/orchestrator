@@ -1,0 +1,9 @@
+# primary-domain: maclong.dev
+
+tunnel: maclong
+credentials-file: {{HOME}}/.cloudflared/maclong.json
+
+ingress:
+  - hostname: maclong.dev
+    service: http://localhost:80
+  - service: http_status:404

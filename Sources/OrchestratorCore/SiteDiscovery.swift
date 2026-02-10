@@ -102,7 +102,7 @@ public enum SiteDiscoveryError: Error, CustomStringConvertible {
 
 /// Scans the sites directory and produces a classified list of sites.
 ///
-/// Discovery follows the same logic as the shell-based `sites-watcher.sh`:
+/// Discovery follows the same logic as the legacy shell watcher:
 /// 1. Enumerate subdirectories under the sites root
 /// 2. Filter for valid directories containing `Package.swift`
 /// 3. Classify each site by type (`.static` or `.server`)
@@ -250,7 +250,7 @@ public struct SiteDiscovery: Sendable {
 
     /// Classifies a site as static or server based on directory contents.
     ///
-    /// Classification priority mirrors `sites-watcher.sh`:
+    /// Classification priority mirrors the legacy watcher:
     /// 1. If `.output/` directory exists → `.static`
     /// 2. If a release binary exists for the executable target → `.server`
     /// 3. Falls back to `.static` if no binary is found
@@ -260,7 +260,7 @@ public struct SiteDiscovery: Sendable {
     ///   - executableName: The parsed executable target name, if any.
     /// - Returns: The classified site type.
     func classifySite(atPath path: String, executableName: String?) -> SiteType {
-        // Static takes priority — matches sites-watcher.sh behavior
+        // Static takes priority — matches legacy watcher behavior
         let outputPath = "\(path)/.output"
         if fileSystem.directoryExists(atPath: outputPath) {
             return .static
@@ -330,7 +330,7 @@ public struct SiteDiscovery: Sendable {
     /// Parses the first executable target name from a `Package.swift` file.
     ///
     /// Looks for `.executableTarget(name: "...")` declarations.
-    /// This matches the behaviour of `get_exec_name()` in `db.sh`.
+    /// This matches the behaviour of the legacy `get_exec_name()` helper.
     ///
     /// - Parameter path: Path to the `Package.swift` file.
     /// - Returns: The executable target name, or `nil` if not found.
@@ -407,7 +407,7 @@ public struct SiteDiscovery: Sendable {
 
     /// Validates that a site name contains only safe characters.
     ///
-    /// Matches the `is_safe_identifier` check from `sites-watcher.sh`:
+    /// Matches the legacy `is_safe_identifier` check:
     /// allows alphanumerics, dots, hyphens, and underscores.
     ///
     /// - Parameter name: The directory name to validate.

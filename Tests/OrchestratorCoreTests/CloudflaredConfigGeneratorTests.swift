@@ -47,7 +47,7 @@ private func makeServerSite(
     )
 }
 
-/// A sample cloudflared config template with ingress markers.
+/// A sample cloudflared config template with an ingress section.
 private let sampleCloudflaredConfig = """
 tunnel: abc123
 credentials-file: {{HOME}}/.cloudflared/maclong.json
@@ -57,23 +57,13 @@ credentials-file: {{HOME}}/.cloudflared/maclong.json
 ingress:
   - hostname: maclong.dev
     service: http://localhost:80
-  - hostname: "*.maclong.dev"
-    service: http://localhost:80
-# sites-watcher:BEGIN
-  # (none)
-# sites-watcher:END
   - service: http_status:404
 """
 
-/// A cloudflared config without ingress markers.
-private let configWithoutMarkers = """
+/// A cloudflared config without an ingress section.
+private let configWithoutIngress = """
 tunnel: abc123
 credentials-file: {{HOME}}/.cloudflared/maclong.json
-
-ingress:
-  - hostname: maclong.dev
-    service: http://localhost:80
-  - service: http_status:404
 """
 
 // MARK: - Ingress Rendering
@@ -81,17 +71,19 @@ ingress:
 @Suite("Cloudflared Ingress Rendering")
 struct IngressRenderingTests {
 
-    @Test("Empty sites list produces '(none)' placeholder")
+    @Test("Empty sites list includes primary domain and fallback")
     func emptyIngress() {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
 
         let result = generator.renderIngress([])
-        #expect(result == "  # (none)")
+        #expect(result.contains("hostname: maclong.dev"))
+        #expect(result.contains("service: http://localhost:80"))
+        #expect(result.contains("service: http_status:404"))
     }
 
-    @Test("Only subdomain sites produces '(none)' placeholder")
-    func subdomainOnly() {
+    @Test("Subdomain sites appear in ingress")
+    func subdomainSitesIncluded() {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
 
@@ -101,11 +93,12 @@ struct IngressRenderingTests {
         ]
 
         let result = generator.renderIngress(sites)
-        #expect(result == "  # (none)")
+        #expect(result.contains("hostname: api.maclong.dev"))
+        #expect(result.contains("hostname: dashboard.maclong.dev"))
     }
 
-    @Test("Primary domain site is excluded from custom domain ingress")
-    func excludesPrimaryDomain() {
+    @Test("Primary domain appears once")
+    func primaryDomainOnce() {
         let config = makeConfig(primaryDomain: "maclong.dev")
         let generator = CloudflaredConfigGenerator(configuration: config)
 
@@ -114,7 +107,10 @@ struct IngressRenderingTests {
         ]
 
         let result = generator.renderIngress(sites)
-        #expect(result == "  # (none)")
+        let count = result.components(separatedBy: "\n")
+            .filter { $0.contains("hostname: maclong.dev") }
+            .count
+        #expect(count == 1)
     }
 
     @Test("Custom domain site produces ingress entry pointing to localhost:80")
@@ -127,12 +123,12 @@ struct IngressRenderingTests {
         ]
 
         let result = generator.renderIngress(sites)
-        #expect(result.contains("- hostname: cool-app.com"))
+        #expect(result.contains("hostname: cool-app.com"))
         #expect(result.contains("service: http://localhost:80"))
     }
 
-    @Test("Multiple custom domains are sorted alphabetically")
-    func sortedCustomDomains() {
+    @Test("Hostnames are sorted after the primary domain")
+    func sortedHostnames() {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
 
@@ -153,10 +149,11 @@ struct IngressRenderingTests {
                     : nil
             }
 
-        #expect(hostnames == ["alpha.com", "middle.net", "zebra.io"])
+        #expect(hostnames.first == "maclong.dev")
+        #expect(hostnames.dropFirst() == ["alpha.com", "middle.net", "zebra.io"])
     }
 
-    @Test("Mixed sites — only custom domains appear in ingress")
+    @Test("Mixed sites include subdomains and custom domains")
     func mixedSites() {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
@@ -169,10 +166,10 @@ struct IngressRenderingTests {
         ]
 
         let result = generator.renderIngress(sites)
+        #expect(result.contains("maclong.dev"))
+        #expect(result.contains("api.maclong.dev"))
         #expect(result.contains("cool-app.com"))
         #expect(result.contains("other.io"))
-        #expect(!result.contains("maclong.dev"))
-        #expect(!result.contains("api.maclong.dev"))
     }
 
     @Test("Server custom domain sites also point to localhost:80")
@@ -200,7 +197,7 @@ struct IngressRenderingTests {
 
         let result = generator.renderIngress(sites)
         let lines = result.components(separatedBy: "\n")
-        #expect(lines[0] == "  - hostname: example.com")
+        #expect(lines[0] == "  - hostname: maclong.dev")
         #expect(lines[1] == "    service: http://localhost:80")
     }
 }
@@ -210,7 +207,7 @@ struct IngressRenderingTests {
 @Suite("Cloudflared Ingress Block Replacement")
 struct IngressBlockReplacementTests {
 
-    @Test("Replaces content between ingress markers")
+    @Test("Replaces ingress section content")
     func replacesBlock() throws {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
@@ -218,13 +215,11 @@ struct IngressBlockReplacementTests {
         let newBlock = "  - hostname: example.com\n    service: http://localhost:80"
         let result = try generator.updateIngress(in: sampleCloudflaredConfig, with: newBlock)
 
-        #expect(result.contains("# sites-watcher:BEGIN"))
         #expect(result.contains("- hostname: example.com"))
-        #expect(result.contains("# sites-watcher:END"))
-        #expect(!result.contains("# (none)"))
+        #expect(!result.contains("hostname: maclong.dev"))
     }
 
-    @Test("Preserves content before and after markers")
+    @Test("Preserves content before ingress")
     func preservesSurroundingContent() throws {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
@@ -234,33 +229,15 @@ struct IngressBlockReplacementTests {
 
         #expect(result.contains("tunnel: abc123"))
         #expect(result.contains("credentials-file: {{HOME}}/.cloudflared/maclong.json"))
-        #expect(result.contains("- hostname: maclong.dev"))
-        #expect(result.contains("- hostname: \"*.maclong.dev\""))
-        #expect(result.contains("- service: http_status:404"))
     }
 
-    @Test("Throws when markers are missing")
-    func throwsOnMissingMarkers() {
+    @Test("Throws when ingress section is missing")
+    func throwsOnMissingIngress() {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
 
         #expect(throws: CloudflaredConfigError.self) {
-            try generator.updateIngress(in: configWithoutMarkers, with: "  # (none)")
-        }
-    }
-
-    @Test("Throws when markers are reversed")
-    func throwsOnReversedMarkers() {
-        let config = makeConfig()
-        let generator = CloudflaredConfigGenerator(configuration: config)
-
-        let reversed = """
-        # sites-watcher:END
-        # sites-watcher:BEGIN
-        """
-
-        #expect(throws: CloudflaredConfigError.self) {
-            try generator.updateIngress(in: reversed, with: "  # (none)")
+            try generator.updateIngress(in: configWithoutIngress, with: "  - service: http_status:404")
         }
     }
 
@@ -269,11 +246,10 @@ struct IngressBlockReplacementTests {
         let config = makeConfig()
         let generator = CloudflaredConfigGenerator(configuration: config)
 
-        let result = try generator.updateIngress(in: sampleCloudflaredConfig, with: "  # (none)")
+        let result = try generator.updateIngress(in: sampleCloudflaredConfig, with: "  - service: http_status:404")
 
-        #expect(result.contains("# sites-watcher:BEGIN"))
-        #expect(result.contains("  # (none)"))
-        #expect(result.contains("# sites-watcher:END"))
+        #expect(result.contains("ingress:"))
+        #expect(result.contains("service: http_status:404"))
     }
 
     @Test("Multiple custom domains produce multi-line block")
@@ -333,9 +309,11 @@ struct CloudflaredConfigGenerationTests {
         let template = """
         tunnel: abc123
         credentials-file: {{HOME}}/.cloudflared/maclong.json
-        # sites-watcher:BEGIN
-          # (none)
-        # sites-watcher:END
+
+        ingress:
+          - hostname: maclong.dev
+            service: http://localhost:80
+          - service: http_status:404
         """
 
         let writer = MockConfigWriter(existingFiles: [
@@ -376,11 +354,11 @@ struct CloudflaredConfigGenerationTests {
         }
     }
 
-    @Test("Throws when source config lacks ingress markers")
-    func throwsOnMissingMarkers() {
+    @Test("Throws when source config lacks ingress section")
+    func throwsOnMissingIngress() {
         let config = makeConfig()
         let writer = MockConfigWriter(existingFiles: [
-            "/test/cloudflared/config.yml": configWithoutMarkers,
+            "/test/cloudflared/config.yml": configWithoutIngress,
         ])
 
         let generator = CloudflaredConfigGenerator(
@@ -399,7 +377,7 @@ struct CloudflaredConfigGenerationTests {
     func skipsUnchangedSource() throws {
         let config = makeConfig()
 
-        // Source already has "(none)" and no custom domains to add
+        // Source already matches the rendered ingress block
         let writer = MockConfigWriter(existingFiles: [
             "/test/cloudflared/config.yml": sampleCloudflaredConfig,
         ])
@@ -411,12 +389,7 @@ struct CloudflaredConfigGenerationTests {
             destinationConfigPath: "/test/.cloudflared/config.yml"
         )
 
-        // No custom domain sites → ingress stays "# (none)"
-        let sites = [
-            makeServerSite(name: "api", hostname: "api.maclong.dev"),
-        ]
-
-        try generator.generate(sites)
+        try generator.generate([])
 
         // Only the destination render should be written (not the source)
         #expect(writer.writes.count == 1)

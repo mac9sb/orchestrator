@@ -65,8 +65,9 @@ public struct Configuration: Sendable {
             throw ConfigurationError.missingDirectory(sitesRoot)
         }
 
+        let resourcesRoot = "\(toolingRoot)/orchestrator/Sources/OrchestratorCLI/Resources"
         let primaryDomain = try resolvePrimaryDomain(
-            from: "\(developerRoot)/utilities/cloudflared/config.yml"
+            from: "\(resourcesRoot)/cloudflared/config.yml"
         )
 
         return Configuration(
