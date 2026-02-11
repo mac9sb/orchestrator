@@ -43,6 +43,8 @@ let package = Package(
                 "BuildManagerTests.swift",
                 "CloudflaredConfigGeneratorTests.swift",
                 "ConfigWatcherTests.swift",
+                "DatabaseTests.swift",
+                "LowCoverageTests.swift",
                 "OrchestratorDaemonTests.swift",
                 "ProcessSupervisorTests.swift",
                 "SiteDiscoveryTests.swift",

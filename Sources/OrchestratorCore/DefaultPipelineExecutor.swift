@@ -41,12 +41,11 @@ public final class DefaultPipelineExecutor: PipelineExecutor, @unchecked Sendabl
         portAssigner: PortAssigner? = nil,
         maxBuildConcurrency: Int = 4,
         cloudflaredConfigSourcePath: String? = nil,
+        processExecutor: ProcessExecutor = DefaultProcessExecutor(),
         logger: Logger = Logger(label: "com.mac9sb.orchestrator.pipeline")
     ) {
         self.configuration = configuration
         self.logger = logger
-
-        let processExecutor = DefaultProcessExecutor()
         self.processExecutor = processExecutor
 
         self.discovery = SiteDiscovery(

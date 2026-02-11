@@ -68,6 +68,7 @@ public final class ConfigWatcher: @unchecked Sendable {
     private let lock = NSLock()
     private var pendingChanges: Set<ConfigChange> = []
     private var debounceWorkItem: DispatchWorkItem?
+    private var debounceGeneration: UInt64 = 0
     private let debounceQueue = DispatchQueue(
         label: "com.mac9sb.orchestrator.configwatcher.debounce",
         qos: .utility
@@ -137,6 +138,7 @@ public final class ConfigWatcher: @unchecked Sendable {
         debounceWorkItem?.cancel()
         debounceWorkItem = nil
         pendingChanges.removeAll()
+        debounceGeneration = 0
         lock.unlock()
 
         fileSystemWatcher.stop()
@@ -163,9 +165,11 @@ public final class ConfigWatcher: @unchecked Sendable {
 
         pendingChanges.formUnion(matched)
 
+        debounceGeneration += 1
+        let generation = debounceGeneration
         debounceWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
-            self?.flushPendingChanges()
+            self?.flushPendingChanges(expectedGeneration: generation)
         }
         debounceWorkItem = workItem
 
@@ -178,8 +182,12 @@ public final class ConfigWatcher: @unchecked Sendable {
     }
 
     /// Delivers accumulated changes to the delegate.
-    private func flushPendingChanges() {
+    private func flushPendingChanges(expectedGeneration: UInt64) {
         lock.lock()
+        guard expectedGeneration == debounceGeneration else {
+            lock.unlock()
+            return
+        }
         let changes = Array(pendingChanges).sorted { $0.rawValue < $1.rawValue }
         pendingChanges.removeAll()
         debounceWorkItem = nil

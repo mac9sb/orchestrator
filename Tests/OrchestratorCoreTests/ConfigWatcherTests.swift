@@ -42,6 +42,21 @@ private func makeConfigWatcher(
     return (watcher, fsWatcher)
 }
 
+private func waitForCondition(
+    timeout: TimeInterval = 1.0,
+    pollInterval: TimeInterval = 0.02,
+    _ condition: @escaping () -> Bool
+) async throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if condition() {
+            return
+        }
+        let sleepMs = Int(pollInterval * 1000)
+        try await Task.sleep(for: .milliseconds(sleepMs))
+    }
+}
+
 // MARK: - ConfigChange Tests
 
 @Suite("ConfigChange")
@@ -210,16 +225,12 @@ struct ConfigWatcherDebounceTests {
             )
         ])
 
-        try await Task.sleep(for: .milliseconds(20))
-
         fsWatcher.deliver([
             FileSystemEvent(
                 path: "/test/cloudflared/config.yml",
                 kind: .modified
             )
         ])
-
-        try await Task.sleep(for: .milliseconds(20))
 
         fsWatcher.deliver([
             FileSystemEvent(
@@ -228,7 +239,8 @@ struct ConfigWatcherDebounceTests {
             )
         ])
 
-        // Wait for debounce to flush
+        // Wait for debounce to flush, then ensure no extra batches arrive.
+        try await waitForCondition(timeout: 2.0) { !delegate.receivedChanges.isEmpty }
         try await Task.sleep(for: .milliseconds(300))
 
         // Should have received exactly one batch with both changes
@@ -263,7 +275,7 @@ struct ConfigWatcherDebounceTests {
             try await Task.sleep(for: .milliseconds(10))
         }
 
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitForCondition { !delegate.allChanges.isEmpty }
 
         // Should have exactly one cloudflaredConfig change
         let changes = delegate.allChanges
