@@ -13,6 +13,34 @@ Orchestrator replaces multiple shell scripts with a single, type-safe Swift exec
 - **File Watching**: FSEvents-based monitoring for sites and config changes
 - **Daemon Mode**: Long-lived process with periodic reconciliation and signal handling
 
+## Recent Features
+
+### Initial Release
+- Core Swift package with all essential components for site lifecycle management
+- Site discovery and classification
+- Parallel building system
+- Configuration generation for Apache and cloudflared
+- Process supervision with health checks
+- File system watching with FSEvents
+- Comprehensive CLI interface
+- Unit tests for all core components
+
+### Phase Implementation Tracking
+- Added PLAN.md documenting completed Phase 1 & 2 implementations
+- Foundation & read-only parity
+- Write operations & full parity
+
+### Daemon Installation Workflow
+- Implemented `install-daemon` command for automated LaunchDaemon setup
+- Bundled runtime resources (configs, scripts, plists) into the package
+- Replaced legacy shell scripts with single daemon
+
+### Testing Enhancements
+- Increased test coverage to ~85% across 207 tests in 51 suites
+- Full test coverage for core components
+- Mock implementations for testability
+- Removed unused markdown files to clean up the repository
+
 ## Architecture
 
 ### Core Components
