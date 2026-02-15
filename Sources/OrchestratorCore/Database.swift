@@ -21,13 +21,13 @@ import GRDB
 public final class Database: Sendable {
     private let dbQueue: DatabaseQueue
     private let logger: Logger
-    
+
     /// Errors that can occur during database operations.
     public enum DatabaseError: Error, CustomStringConvertible {
         case invalidInput(String)
         case notFound(String)
         case operationFailed(String)
-        
+
         public var description: String {
             switch self {
             case .invalidInput(let msg):
@@ -39,7 +39,7 @@ public final class Database: Sendable {
             }
         }
     }
-    
+
     /// Creates a database instance.
     ///
     /// - Parameters:
@@ -48,7 +48,7 @@ public final class Database: Sendable {
     /// - Throws: If the database cannot be initialized.
     public init(path: String, logger: Logger = Logger(label: "com.mac9sb.orchestrator.database")) throws {
         self.logger = logger
-        
+
         // Create directory if needed
         let dir = (path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(
@@ -56,26 +56,26 @@ public final class Database: Sendable {
             withIntermediateDirectories: true,
             attributes: nil
         )
-        
+
         // Create database queue
         var config = GRDB.Configuration()
         config.busyMode = .timeout(5.0)
-        self.dbQueue = try DatabaseQueue(path: path, configuration: config)
-        
-        // Initialize schema
-        try initializeSchema()
-        
-        logger.debug("Database initialized", metadata: ["path": "\(path)"])
-    }
-    
-    // MARK: - Schema Initialization
-    
-    private func initializeSchema() throws {
-        try dbQueue.write { db in
-            // Enable WAL mode and foreign keys
+        config.prepareDatabase { db in
             try db.execute(sql: "PRAGMA journal_mode=WAL")
             try db.execute(sql: "PRAGMA foreign_keys=ON")
-            
+        }
+        self.dbQueue = try DatabaseQueue(path: path, configuration: config)
+
+        // Initialize schema
+        try initializeSchema()
+
+        logger.debug("Database initialized", metadata: ["path": "\(path)"])
+    }
+
+    // MARK: - Schema Initialization
+
+    private func initializeSchema() throws {
+        try dbQueue.write { db in
             // Sites table - using raw SQL for complex constraints
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS sites (
@@ -85,7 +85,7 @@ public final class Database: Sendable {
                     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )
             """)
-            
+
             // Servers table
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS servers (
@@ -96,7 +96,7 @@ public final class Database: Sendable {
                     FOREIGN KEY (name) REFERENCES sites(name) ON DELETE CASCADE
                 )
             """)
-            
+
             // Config table
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS config (
@@ -104,7 +104,7 @@ public final class Database: Sendable {
                     value TEXT NOT NULL
                 )
             """)
-            
+
             // Restart queue table
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS restart_queue (
@@ -114,11 +114,11 @@ public final class Database: Sendable {
             """)
         }
     }
-    
+
     // MARK: - Port Assignment
-    
+
     private static let SERVER_PORT_START = 8000
-    
+
     /// Get or assign a stable port for a server site.
     ///
     /// If the site already has a port, returns it. Otherwise, finds the next
@@ -131,7 +131,7 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         return try dbQueue.write { db in
             // Check for existing assignment
             if let existingPort = try Int.fetchOne(
@@ -141,16 +141,16 @@ public final class Database: Sendable {
             ) {
                 return existingPort
             }
-            
+
             // Find next available port
             let maxPort = try Int.fetchOne(
                 db,
                 sql: "SELECT COALESCE(MAX(port), ?) FROM sites WHERE port IS NOT NULL",
                 arguments: [Self.SERVER_PORT_START - 1]
             ) ?? (Self.SERVER_PORT_START - 1)
-            
+
             let nextPort = maxPort + 1
-            
+
             // Assign it atomically
             try db.execute(
                 sql: """
@@ -162,13 +162,13 @@ public final class Database: Sendable {
                 """,
                 arguments: [siteName, nextPort, nextPort]
             )
-            
+
             logger.debug("Assigned port", metadata: ["site": "\(siteName)", "port": "\(nextPort)"])
-            
+
             return nextPort
         }
     }
-    
+
     /// Get the port for a site without assigning one.
     ///
     /// - Parameter siteName: The site name.
@@ -178,7 +178,7 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         return try dbQueue.read { db in
             try Int.fetchOne(
                 db,
@@ -187,9 +187,9 @@ public final class Database: Sendable {
             )
         }
     }
-    
+
     // MARK: - Site Management
-    
+
     /// Save or update a site record.
     ///
     /// - Parameters:
@@ -201,10 +201,10 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         try dbQueue.write { db in
             let typeStr = type == .static ? "static" : "server"
-            
+
             if type == .server {
                 // Auto-assign port if not provided
                 let assignedPort: Int
@@ -213,7 +213,7 @@ public final class Database: Sendable {
                 } else {
                     assignedPort = try assignPort(for: siteName)
                 }
-                
+
                 try db.execute(
                     sql: """
                     INSERT INTO sites (name, type, port, updated_at)
@@ -240,7 +240,7 @@ public final class Database: Sendable {
             }
         }
     }
-    
+
     /// Remove a site record.
     ///
     /// - Parameter siteName: The site name.
@@ -249,12 +249,12 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         try dbQueue.write { db in
             try db.execute(sql: "DELETE FROM sites WHERE name = ?", arguments: [siteName])
         }
     }
-    
+
     /// Get all sites.
     ///
     /// - Returns: Array of site records.
@@ -271,9 +271,9 @@ public final class Database: Sendable {
             }
         }
     }
-    
+
     // MARK: - Server Process Tracking
-    
+
     /// Record that a server process has been started.
     ///
     /// - Parameters:
@@ -285,7 +285,7 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         try dbQueue.write { db in
             let startedAt = Int(Date().timeIntervalSince1970)
             try db.execute(
@@ -301,7 +301,7 @@ public final class Database: Sendable {
             )
         }
     }
-    
+
     /// Remove server process record.
     ///
     /// - Parameter siteName: The site name.
@@ -310,12 +310,12 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         try dbQueue.write { db in
             try db.execute(sql: "DELETE FROM servers WHERE name = ?", arguments: [siteName])
         }
     }
-    
+
     /// Get server process info.
     ///
     /// - Parameter siteName: The site name.
@@ -325,7 +325,7 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         return try dbQueue.read { db in
             guard let row = try Row.fetchOne(
                 db,
@@ -334,17 +334,17 @@ public final class Database: Sendable {
             ) else {
                 return nil
             }
-            
+
             let pid: Int32 = row["pid"]
             let binaryMtime: Int? = row["binary_mtime"]
             let startedAt: Int = row["started_at"]
-            
+
             return (pid, binaryMtime, startedAt)
         }
     }
-    
+
     // MARK: - Restart Queue
-    
+
     /// Queue a site for restart.
     ///
     /// - Parameter siteName: The site name.
@@ -353,7 +353,7 @@ public final class Database: Sendable {
         guard isValidName(siteName) else {
             throw DatabaseError.invalidInput("Invalid site name: \(siteName)")
         }
-        
+
         try dbQueue.write { db in
             try db.execute(
                 sql: """
@@ -365,7 +365,7 @@ public final class Database: Sendable {
             )
         }
     }
-    
+
     /// Get all queued restarts and clear the queue.
     ///
     /// - Returns: Array of site names to restart.
@@ -376,16 +376,16 @@ public final class Database: Sendable {
                 db,
                 sql: "SELECT name FROM restart_queue ORDER BY requested_at"
             )
-            
+
             // Clear the queue
             try db.execute(sql: "DELETE FROM restart_queue")
-            
+
             return names
         }
     }
-    
+
     // MARK: - Config
-    
+
     /// Set a config value.
     ///
     /// - Parameters:
@@ -396,7 +396,7 @@ public final class Database: Sendable {
         guard isValidName(key) else {
             throw DatabaseError.invalidInput("Invalid config key: \(key)")
         }
-        
+
         try dbQueue.write { db in
             try db.execute(
                 sql: """
@@ -408,7 +408,7 @@ public final class Database: Sendable {
             )
         }
     }
-    
+
     /// Get a config value.
     ///
     /// - Parameter key: Config key.
@@ -418,14 +418,14 @@ public final class Database: Sendable {
         guard isValidName(key) else {
             throw DatabaseError.invalidInput("Invalid config key: \(key)")
         }
-        
+
         return try dbQueue.read { db in
             try String.fetchOne(db, sql: "SELECT value FROM config WHERE key = ?", arguments: [key])
         }
     }
-    
+
     // MARK: - Validation
-    
+
     private func isValidName(_ name: String) -> Bool {
         // Only allow alphanumeric, dot, dash, underscore
         let pattern = "^[A-Za-z0-9._-]+$"
