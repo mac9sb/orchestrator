@@ -42,7 +42,7 @@ extension Orchestrator {
             logger.logLevel = verbose ? .debug : .info
             return logger
         }
-        
+
         /// Creates a database instance and port assigner.
         func makeDatabaseComponents(
             config: Configuration,
@@ -548,7 +548,7 @@ extension Orchestrator {
             FileLogHandler.bootstrap(logLevel: options.verbose ? .debug : .info)
 
             let logger = options.makeLogger()
-            
+
             // Use command-line overrides if provided, otherwise load from default
             let config: Configuration
             if let sitesRoot, let toolingRoot, let stateDb, let logDir, let primaryDomain {
@@ -627,15 +627,7 @@ extension Orchestrator {
         )
         var unload = false
 
-        @Flag(
-            name: .long,
-            help: "Also unload legacy sites-watcher and server-manager agents."
-        )
-        var replaceLegacy = false
-
         func run() async throws {
-            let logger = options.makeLogger()
-
             guard getuid() == 0 else {
                 print("Error: install-daemon requires root. Run with sudo.")
                 throw ExitCode.failure
@@ -665,30 +657,6 @@ extension Orchestrator {
                     print("Agent was not loaded (or already unloaded).")
                 }
                 return
-            }
-
-            // Unload legacy agents if requested
-            if replaceLegacy {
-                let legacyAgents = [
-                    "com.mac9sb.sites-watcher",
-                    "com.mac9sb.server-manager",
-                ]
-                for legacyLabel in legacyAgents {
-                    let legacyPath = "\(effectiveHome)/Library/LaunchAgents/\(legacyLabel).plist"
-                    let fm = FileManager.default
-                    guard fm.fileExists(atPath: legacyPath) else { continue }
-
-                    print("Unloading legacy agent: \(legacyLabel)...")
-                    _ = try? await DefaultProcessExecutor().run(
-                        executablePath: "/bin/launchctl",
-                        arguments: ["bootout", "gui/\(getuid())", legacyPath],
-                        workingDirectory: effectiveHome
-                    )
-                    logger.info(
-                        "Unloaded legacy agent",
-                        metadata: ["label": "\(legacyLabel)"]
-                    )
-                }
             }
 
             // Resolve the plist source — look relative to the binary's package
@@ -769,12 +737,7 @@ extension Orchestrator {
                 print("The plist was installed. Try: launchctl load \(destination)")
             }
 
-            if replaceLegacy {
-                print("")
-                print("Legacy agents unloaded. You can now remove their plists:")
-                print("  rm ~/Library/LaunchAgents/com.mac9sb.sites-watcher.plist")
-                print("  rm ~/Library/LaunchAgents/com.mac9sb.server-manager.plist")
-            }
+
         }
     }
 }

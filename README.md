@@ -39,10 +39,10 @@ Static sites are served via `Alias` directives; server sites are proxied to auto
 ```sh
 cd ~/Developer/tooling/orchestrator
 swift build -c release
-.build/release/orchestrator install-daemon --replace-legacy
+.build/release/orchestrator install-daemon
 ```
 
-This builds the binary, removes any legacy launchd agents, and installs the orchestrator daemon.
+This builds the binary and installs the orchestrator daemon.
 
 ## Usage
 
